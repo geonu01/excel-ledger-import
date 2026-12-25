@@ -493,7 +493,7 @@ function MappingStep({ state }: { state: ImportState }) {
                 label={name ? `"${name}" 거래를 넣을 계좌` : '계좌가 빈칸인 거래를 넣을 계좌'}
                 ask={unclearNames.includes(name)}
                 value={mapping.accountNames[name] ?? ''}
-                placeholder="계좌 선택"
+                placeholder="선택"
                 options={ACCOUNT_OPTIONS}
                 onChange={(accountId) =>
                   state.changeMapping({
