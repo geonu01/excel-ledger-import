@@ -2,28 +2,19 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   IMPORT_LIMITS,
   budgetStatus,
-  distinctValues,
-  findFirstAmount,
-  guessAccountNames,
-  guessColumns,
-  guessDirectionValues,
-  guessExpenseSign,
+  findUnusedDirection,
   makeImportError,
   mapSheetRows,
   registerRows,
   reviewRows,
   runImportWorkerJob,
-  unclearDirections,
-  yearlessDates,
-  type ImportMapping,
   type ImportParseError,
   type LedgerTransaction,
-  type ParsedImportSheet,
   type ParsedImportWorkbook,
   type ReviewRow,
 } from '../import/index.ts'
+import { applyChange, guessMapping, openQuestions, type Mapping } from './mapping.ts'
 import {
-  ACCOUNTS,
   MONTHLY_BUDGET,
   SAMPLE_FILE_NAME,
   SAMPLE_LEDGER,
@@ -32,86 +23,11 @@ import {
 } from './sample.ts'
 
 export type Step = 'file' | 'mapping' | 'review' | 'result'
-/** 이체를 받는 계좌는 사용자가 고르기 전까지 빈 글자다. */
-export type Mapping = ImportMapping & {
-  accountId: string
-  toAccountId: string
-  /** 해를 넘긴 것처럼 보이는 파일에서 모두 같은 해인지. 답하기 전에는 undefined. */
-  sameYear?: boolean | undefined
-}
 export type Encoding = 'utf-8' | 'euc-kr'
 
 interface OpenedFile {
   name: string
   bytes: Uint8Array
-}
-
-function guessMapping({ sheet }: ParsedImportWorkbook, headerRow?: number): Mapping {
-  const header = headerRow ?? sheet.rows[0]?.rowNumber ?? 1
-  const guessed = guessColumns(sheet, header)
-  return {
-    headerRow: header,
-    ...guessed,
-    directionValues: guessDirectionValues(distinctValues(sheet, header, guessed.columns.direction)),
-    accountNames: guessAccountNames(distinctValues(sheet, header, guessed.columns.account), ACCOUNTS),
-    accountId: ACCOUNTS[0].id,
-    toAccountId: '',
-  }
-}
-
-/** 사용자가 고친 값에 맞춰, 그 값에 기대던 추측을 다시 한다. */
-function applyChange(sheet: ParsedImportSheet, current: Mapping, change: Partial<Mapping>): Mapping {
-  const next = { ...current, ...change }
-  const { headerRow, columns } = next
-  if (columns.date !== current.columns.date) {
-    next.baseYear = undefined
-    next.sameYear = undefined
-  }
-  if (columns.direction !== current.columns.direction)
-    next.directionValues = guessDirectionValues(distinctValues(sheet, headerRow, columns.direction))
-  if (columns.account !== current.columns.account)
-    next.accountNames = guessAccountNames(distinctValues(sheet, headerRow, columns.account), ACCOUNTS)
-  if (columns.amount !== current.columns.amount || next.amountMode !== current.amountMode)
-    next.expenseSign = guessExpenseSign(sheet, headerRow, columns.amount)
-  return next
-}
-
-export const hasTransfer = (sheet: ParsedImportSheet, mapping: Mapping) =>
-  mapping.amountMode === 'direction' &&
-  distinctValues(sheet, mapping.headerRow, mapping.columns.direction).some(
-    (value) => mapping.directionValues[value] === 'transfer',
-  )
-
-export const isYear = (year: number | undefined) =>
-  year !== undefined && Number.isInteger(year) && year >= 2000 && year <= 2100
-
-/** 추측으로 넘기면 잘못 등록될 수 있는 것을 먼저 묻는다. 모두 정해졌으면 null. */
-function openQuestion(sheet: ParsedImportSheet, mapping: Mapping): string | null {
-  const { columns, amountMode, headerRow, baseYear } = mapping
-  if (columns.date === undefined) return '날짜 열을 선택해 주세요.'
-  if (columns.description === undefined) return '내용 열을 선택해 주세요.'
-  if (amountMode === 'separate_columns') {
-    if (columns.income === undefined && columns.expense === undefined)
-      return '입금 열 또는 출금 열을 선택해 주세요.'
-  } else if (columns.amount === undefined) return '금액 열을 선택해 주세요.'
-  if (amountMode === 'direction' && columns.direction === undefined)
-    return '입출금 구분 열을 선택해 주세요.'
-  const yearless = yearlessDates(sheet, headerRow, columns.date)
-  if (yearless.crossesYear && mapping.sameYear === undefined)
-    return '날짜에 연도가 없는데 해를 넘긴 것 같아요. 모두 같은 해인지 골라 주세요.'
-  if (yearless.crossesYear && !mapping.sameYear)
-    return '해가 바뀌는 파일은 연도가 있어야 해요. 엑셀에서 날짜를 2026-12-05처럼 고쳐 주세요.'
-  if (yearless.found && !isYear(baseYear))
-    return '날짜에 연도가 없어요. 몇 년도 거래인지 적어 주세요.'
-  if (amountMode === 'signed' && !mapping.expenseSign)
-    return findFirstAmount(sheet, headerRow, columns.amount)
-      ? '금액이 쓴 돈인지 받은 돈인지 골라 주세요.'
-      : '금액 열에서 금액을 읽지 못했어요. 다른 열을 골라 주세요.'
-  const [unclear] = amountMode === 'direction' ? unclearDirections(sheet, mapping) : []
-  if (unclear) return `구분에 적힌 "${unclear}"의 뜻을 골라 주세요.`
-  if (hasTransfer(sheet, mapping) && !mapping.toAccountId)
-    return '이체한 돈을 받은 계좌를 골라 주세요.'
-  return null
 }
 
 /** 예산에는 지금 고른 지출이 있는 가장 최근 달을 보여 준다. 고른 지출이 없으면 파일의 가장 최근 달. */
@@ -257,8 +173,7 @@ export function useImport() {
 
   async function checkRows() {
     if (!workbook || !mapping) return
-    const question = openQuestion(workbook.sheet, mapping)
-    if (question) setMappingError(question)
+    if (questions[0]) setMappingError(questions[0])
     else await review(workbook, mapping)
   }
 
@@ -289,6 +204,10 @@ export function useImport() {
     setLedger(SAMPLE_LEDGER)
   }
 
+  const isMapping = step === 'mapping' && workbook && mapping
+  const unusedDirection = isMapping ? findUnusedDirection(workbook.sheet, mapping) : undefined
+  /** 미리보기로 가기 전에 답해야 하는 것. 화면에 표시한 물음의 수와 같다. */
+  const questions = isMapping ? openQuestions(workbook.sheet, mapping, unusedDirection) : []
   const budget = useMemo(() => budgetStatus(ledger, month, MONTHLY_BUDGET), [ledger, month])
   /** 지금 고른 줄을 등록하면 남을 예산. 실제 등록과 같은 함수로 계산한다. */
   const planned = useMemo(
@@ -301,6 +220,7 @@ export function useImport() {
 
   return {
     ledger, step, file, workbook, mapping, rows, saved, month, busy, error, mappingError,
+    questions, unusedDirection,
     budget, planned, previousRemaining, ledgerChanged: ledger !== SAMPLE_LEDGER,
     setStep, runSample, openFile, reopen, changeHeaderRow, changeMapping, checkRows, toggleRow,
     register, checkSameFileAgain, startOver, clearFile,

@@ -5,12 +5,14 @@ export {
   columnLetter,
   distinctValues,
   findFirstAmount,
+  findUnusedDirection,
   guessAccountNames,
   guessColumns,
   guessDirectionValues,
   guessExpenseSign,
   unclearDirections,
   yearlessDates,
+  type UnusedDirection,
 } from './columns.ts'
 export { mapSheetRows, type MapSheetRowsOptions } from './rowMapper.ts'
 export { reviewRows, type ReviewRow } from './duplicates.ts'

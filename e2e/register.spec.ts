@@ -83,6 +83,60 @@ test('지출인지 수입인지 확실하지 않으면 고르기 전에는 넘�
   await expect(page.locator('[data-review-row="2"]')).toContainText('-32,000원')
 })
 
+test("제목이 '수입/지출'인 열은 묻지 않고 구분으로 읽는다", async ({ page }) => {
+  await page.goto('./')
+  await openCsv(
+    page,
+    '날짜,수입/지출,내용,금액',
+    '2026-12-01,지출,마트,30000',
+    '2026-12-02,수입,급여,3000000',
+  )
+  await expect(page.locator('[data-ask]')).toHaveCount(0)
+  await preview(page)
+  await expect(page.locator('[data-review-row="2"]')).toContainText('-30,000원')
+  await expect(page.locator('[data-review-row="3"]')).toContainText('+3,000,000원')
+})
+
+test('지출과 수입이 섞인 열이 따로 있으면 한 가지로 정하지 않고 그 열로 나눌지 묻는다', async ({ page }) => {
+  await page.goto('./')
+  await openCsv(
+    page,
+    '날짜,처리,내용,금액',
+    '2026-12-01,지출,마트,30000',
+    '2026-12-02,수입,급여,3000000',
+  )
+  const split = page.getByRole('radio', { name: 'B열로 나누기' })
+  const sign = page.getByText('모든 줄에 적용돼요.')
+  await expect(sign).toHaveCount(0)
+  await preview(page)
+  await expect(page.getByRole('alert')).toContainText('어느 열로 나눌지 골라 주세요.')
+  await expect(split).toBeFocused()
+  await page.getByRole('radio', { name: '나누지 않기' }).check()
+  await expect(sign).toBeVisible()
+  // 고르면 물음이 사라지므로 선택된 상태를 기다리지 않는다.
+  await split.click()
+  await expect(split).toHaveCount(0)
+  await preview(page)
+  await expect(page.locator('[data-review-row="2"]')).toContainText('-30,000원')
+  await expect(page.locator('[data-review-row="3"]')).toContainText('+3,000,000원')
+})
+
+test('답할 물음이 몇 개인지 처음부터 보이고, 답할 때마다 줄어든다', async ({ page }) => {
+  await page.goto('./')
+  await openCsv(page, '날짜,구분,내용,금액', '12/5,대출금,생활 자금,100000', '12/7,충전,교통카드,20000', '12/8,출금,마트,3000')
+  const left = (count: number) => page.getByText(`답할 물음 ${count}개`)
+  await expect(left(3)).toBeInViewport()
+  await expect(page.locator('[data-ask]')).toHaveCount(3)
+  await page.getByLabel('몇 년도 거래인가요?').fill('2026')
+  await expect(left(2)).toBeVisible()
+  await page.getByLabel('"대출금"의 뜻').selectOption('수입')
+  await page.getByLabel('"충전"의 뜻').selectOption('지출')
+  await expect(page.locator('[data-ask]')).toHaveCount(0)
+  await expect(page.getByText('답할 물음')).toHaveCount(0)
+  await preview(page)
+  await expect(page.locator('[data-review-row="2"]')).toContainText('+100,000원')
+})
+
 test('연도가 없는 날짜는 몇 년도인지 묻는다', async ({ page }) => {
   await page.goto('./')
   await openCsv(page, '날짜,내용,출금', '11/5,동네 카페,32000')

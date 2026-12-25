@@ -3,6 +3,7 @@ import {
   columnLetter,
   distinctValues,
   findFirstAmount,
+  findUnusedDirection,
   guessAccountNames,
   guessColumns,
   guessDirectionValues,
@@ -31,6 +32,7 @@ describe('열 추측', () => {
     // 입금·출금으로 시작해도 금액이 아닌 열이 있다.
     ['날짜,내용,금액,입금은행,출금계좌', { date: 0, description: 1, amount: 2 }],
     ['날짜,입금자,입금 금액,출금액(원)', { date: 0, income: 2, expense: 3 }],
+    ['날짜,내용,출금（원）,입금（원）', { date: 0, description: 1, expense: 2, income: 3 }],
   ])('%s', (header, columns) => {
     expect(guessColumns(sheet(header), 1).columns).toEqual(columns)
   })
@@ -41,6 +43,20 @@ describe('열 추측', () => {
     const card = guessColumns(sheet('구분,이용금액,가맹점,이용일\n일시불,1000,가,2026-12-01\n'), 1)
     expect(card).toMatchObject({ amountMode: 'signed', expenseSign: 'positive' })
     expect(card.columns).not.toHaveProperty('direction')
+  })
+
+  it.each([
+    ...['수입/지출', '수입지출', '입금/출금', '지출/수입', '수입/지출 구분', '입출금', '구분'],
+    ...['수입 · 지출', '수입ㆍ지출', '수입／지출', '입/출금', '입금 및 출금', '입출금 구분', '거래구분'],
+    ...['구분(수입/지출)', '입금(+)/출금(-)', 'Income/Expense'],
+  ])('제목이 "%s"이면 구분 열로 읽는다', (title) => {
+    const table = sheet(
+      `날짜,${title},내용,금액\n2026-12-01,지출,마트,30000\n2026-12-02,수입,급여,3000000\n`,
+    )
+    expect(guessColumns(table, 1)).toMatchObject({
+      amountMode: 'direction',
+      columns: { date: 0, direction: 1, description: 2, amount: 3 },
+    })
   })
 
   it('뜻을 모르는 구분이 돈의 방향과 관련 있으면 열을 버리지 않고 묻는다', () => {
@@ -54,6 +70,36 @@ describe('열 추측', () => {
     // 취소가 양수로 적혀 있으면 부호로는 지출과 구별할 수 없다.
     expect(cancel('1000')).toBe('direction')
     expect(cancel('-1000')).toBe('signed')
+  })
+
+  it('제목이 구분이어도 부호를 붙인 금액이면 구분으로 읽지 않고, 번호로 적은 구분은 읽는다', () => {
+    const signed = sheet('날짜,내용,입출금\n2026-12-01,마트,-30000\n2026-12-02,급여,3000000\n')
+    expect(guessColumns(signed, 1).columns).toEqual({ date: 0, description: 1 })
+    const codes = sheet('날짜,수입/지출,금액\n2026-12-01,1,30000\n2026-12-02,2,3000000\n')
+    expect(guessColumns(codes, 1).columns).toMatchObject({ direction: 1, amount: 2 })
+  })
+
+  it('구분 열이 둘이면 지출과 수입이 다 적힌 열을 쓴다', () => {
+    const table = sheet(
+      '날짜,구분,입출금,내용,금액\n2026-12-01,계좌이체,출금,가,1000\n2026-12-02,계좌이체,입금,나,2000\n',
+    )
+    expect(guessColumns(table, 1).columns.direction).toBe(2)
+  })
+
+  it('구분 말과 금액의 부호가 모두 맞으면 부호로 나누고 묻지 않는다', () => {
+    const guess = (...rows: string[]) => guessColumns(sheet(['날짜,구분,내용,금액', ...rows].join('\n')), 1)
+    expect(
+      guess('2026-12-01,출금,가,1000', '2026-12-02,입금,나,-2000', '2026-12-03,대출금,다,-3000'),
+    ).toMatchObject({ amountMode: 'signed', expenseSign: 'positive' })
+    // 이체는 부호로 알 수 없다.
+    for (const word of ['이체', '계좌이체'])
+      expect(
+        guess('2026-12-01,출금,가,-1000', '2026-12-02,입금,나,2000', `2026-12-03,${word},다,-3000`),
+      ).toMatchObject({ amountMode: 'direction' })
+    // 부호가 반대인 지출이 하나라도 있으면 부호를 믿지 않는다.
+    expect(
+      guess('2026-12-01,출금,가,-1000', '2026-12-02,입금,나,2000', '2026-12-03,출금,다,3000'),
+    ).toMatchObject({ amountMode: 'direction' })
   })
 
   it('제목 줄이 아래에 있으면 그 줄을 기준으로 추측한다', () => {
@@ -86,6 +132,28 @@ describe('지출 부호 추측. 확실하지 않으면 undefined를 돌려 사�
       value: -4500,
     })
     expect(findFirstAmount(oneColumn('금액', '미정'), 1, 0)).toBeUndefined()
+  })
+})
+
+describe('쓰지 않는 구분 열 찾기', () => {
+  const unused = (...lines: string[]) => {
+    const table = sheet(lines.join('\n'))
+    const mapping = { headerRow: 1, ...guessColumns(table, 1), directionValues: {}, accountNames: {} }
+    return findUnusedDirection(table, mapping)?.column
+  }
+  it.each([
+    ['모르는 제목', ['날짜,처리,내용,금액', '12/1,지출,마트,1000', '12/2,수입,급여,2000'], 1],
+    ['메모로 잡힌 열', ['날짜,내용,금액,비고', '12/1,마트,1000,지출', '12/2,급여,2000,수입'], 3],
+    ['카드 명세의 취소', ['날짜,승인상태,가맹점,이용금액', '12/1,정상,가,1000', '12/2,취소,나,2000'], 1],
+    ['모두 지출', ['날짜,처리,내용,금액', '12/1,지출,마트,1000', '12/2,지출,약국,2000'], undefined],
+    ['부호로 나뉨', ['날짜,처리,내용,금액', '12/1,지출,마트,-1000', '12/2,수입,급여,2000'], undefined],
+    ['내용 속의 입금', ['날짜,내용,금액', '12/1,마트,1000', '12/2,급여 입금,2000'], undefined],
+    ['결제 방법', ['날짜,방법,가맹점,이용금액', '12/1,카드결제,가,1000', '12/2,간편,나,2000'], undefined],
+    ['비고의 자동출금', ['날짜,가맹점,이용금액,비고', '12/1,가,1000,', '12/2,나,2000,자동출금'], undefined],
+    ['합계 줄의 빈칸', ['날짜,처리,내용,금액', '12/1,지출,마트,1000', ',,합계,1000'], undefined],
+    ['두 금액 열', ['날짜,처리,내용,출금,입금', '12/1,지출,가,1000,', '12/2,지출,나,,2000'], undefined],
+  ])('%s', (_, lines, column) => {
+    expect(unused(...lines)).toBe(column)
   })
 })
 
@@ -125,17 +193,30 @@ it('정하지 않은 구분은 거래가 있는 줄의 것만 묻는다', () => 
   expect(unclearDirections(table, mapping)).toEqual(['대출금'])
   mapping.directionValues['대출금'] = 'income'
   expect(unclearDirections(table, mapping)).toEqual([])
+  const blank = sheet('날짜,구분,금액\n12/1,출금,1000\n12/2,,2000\n')
+  expect(unclearDirections(blank, mapping)).toEqual([''])
 })
 
 it('구분 값과 계좌 이름은 뜻이 분명한 것만 잇는다', () => {
   expect(distinctValues(oneColumn('구분', '출금', '입금', '출금'), 1, 0)).toEqual(['출금', '입금'])
-  const unclear = ['결제취소', '모름', '대출금', '결제대금입금', '납입금', '매입금', '수입대금결제', '입금출금']
+  const unclear = [
+    ...['결제취소', '모름', '대출금', '결제대금입금', '납입금', '매입금', '수입대금결제', '입금출금'],
+    ...['타행이체', '인터넷출금이체', '입금취소', '미결제', '급여', '지로', '입', '출'],
+  ]
   const guessed = guessDirectionValues(['자동출금', '급여 입금', '카드결제', '이자수입', ...unclear])
   expect(guessed).toMatchObject({
     자동출금: 'expense',
     '급여 입금': 'income',
     카드결제: 'expense',
     이자수입: 'income',
+  })
+  const bank = ['지로출금', '펌뱅킹 입금', '폰뱅킹-출금', '무통장입금액', 'Income']
+  expect(guessDirectionValues(bank)).toMatchObject({
+    지로출금: 'expense',
+    '펌뱅킹 입금': 'income',
+    '폰뱅킹-출금': 'expense',
+    무통장입금액: 'income',
+    Income: 'income',
   })
   expect(unclear.filter((value) => guessed[value])).toEqual([])
   expect(guessAccountNames(['현금', '모름'], [{ id: 'cash', name: '현금' }])).toEqual({ 현금: 'cash' })

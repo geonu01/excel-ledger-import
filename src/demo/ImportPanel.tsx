@@ -4,19 +4,22 @@ import {
   columnLetter,
   distinctValues,
   findFirstAmount,
+  guessDirectionValues,
   unclearDirections,
   yearlessDates,
   type ImportField,
   type ImportMapping,
   type ParsedImportCell,
+  type ParsedImportRow,
   type ReviewRow,
   type TransactionType,
 } from '../import/index.ts'
 import { Remaining, monthLabel } from './BudgetCard.tsx'
 import { Choice, SelectField } from './fields.tsx'
 import { TYPE_LABEL, accountName, describeLedger, signedWon, won } from './format.ts'
+import { hasTransfer, isYear, splitByColumn } from './mapping.ts'
 import { ACCOUNTS, SAMPLE_FILE_NAME, sampleBytes } from './sample.ts'
-import { hasTransfer, isYear, type ImportState, type Step } from './useImport.ts'
+import type { ImportState, Step } from './useImport.ts'
 
 const STEPS: ReadonlyArray<{ key: Step; label: string }> = [
   { key: 'file', label: '1. 파일 선택' },
@@ -273,7 +276,7 @@ function FileStep({ state }: { state: ImportState }) {
 }
 
 function MappingStep({ state }: { state: ImportState }) {
-  const { workbook, mapping, mappingError, busy } = state
+  const { workbook, mapping, mappingError, questions, busy } = state
   const body = useRef<HTMLDivElement>(null)
   // 답하지 않은 질문이 화면 밖에 있으면 오류 문구만 보이므로 그 칸으로 옮겨 간다.
   useEffect(() => {
@@ -297,10 +300,11 @@ function MappingStep({ state }: { state: ImportState }) {
   }, [workbook, mapping])
   if (!workbook || !mapping) return null
 
-  const column = (field: ImportField, label: string, required = false) => (
+  const column = (field: ImportField, label: string, required = false, unread = false) => (
     <SelectField
       label={label}
       required={required}
+      ask={(required && mapping.columns[field] === undefined) || unread}
       value={String(mapping.columns[field] ?? '')}
       placeholder={required ? '열 선택' : '선택 안 함'}
       options={columnOptions}
@@ -314,18 +318,26 @@ function MappingStep({ state }: { state: ImportState }) {
   )
   const yearless = yearlessDates(workbook.sheet, mapping.headerRow, mapping.columns.date)
   const firstAmount = findFirstAmount(workbook.sheet, mapping.headerRow, mapping.columns.amount)
-  const amountExample = firstAmount && {
-    isMinus: firstAmount.value < 0,
-    text: [
-      `${firstAmount.row.rowNumber}행`,
-      firstAmount.row.cells[mapping.columns.description ?? -1]?.text.trim(),
-      won(firstAmount.value),
+  const exampleLine = (row: ParsedImportRow, last: number | string) =>
+    [
+      `${row.rowNumber}행`,
+      row.cells[mapping.columns.description ?? -1]?.text.trim(),
+      typeof last === 'string' ? last : row.cells[last]?.text.trim() || '(빈칸)',
     ]
       .filter(Boolean)
-      .join('  '),
+      .join('  ')
+  const amountExample = firstAmount && {
+    isMinus: firstAmount.value < 0,
+    text: exampleLine(firstAmount.row, won(firstAmount.value)),
   }
   const directions = distinctValues(workbook.sheet, mapping.headerRow, mapping.columns.direction)
   const unclear = unclearDirections(workbook.sheet, mapping)
+  if (unclear.includes('') || mapping.directionValues['']) directions.push('')
+  const knownWords = guessDirectionValues(directions)
+  const unused = state.unusedDirection
+  const asksColumn = unused !== undefined && unused.column !== mapping.ignoredDirection
+  const noAmount = mapping.amountMode === 'signed' && !firstAmount
+  const noSide = mapping.columns.income === undefined && mapping.columns.expense === undefined
   const accountNames = distinctValues(workbook.sheet, mapping.headerRow, mapping.columns.account)
 
   return (
@@ -352,7 +364,7 @@ function MappingStep({ state }: { state: ImportState }) {
                 }
               />
               <p id="base-year-hint" className="hint">
-                날짜에 연도가 없어요. 2026처럼 적어 주세요.
+                연도가 없는 모든 줄에 똑같이 붙여요. 2026처럼 적어 주세요.
               </p>
             </div>
           )}
@@ -382,19 +394,39 @@ function MappingStep({ state }: { state: ImportState }) {
         />
         {mapping.amountMode === 'separate_columns' ? (
           <div className="pair">
-            {column('expense', '출금(지출) 열')}
+            {column('expense', '출금(지출) 열', false, noSide)}
             {column('income', '입금(수입) 열')}
           </div>
         ) : (
           <div className="pair">
-            {column('amount', '금액 열', true)}
+            {column('amount', '금액 열', true, noAmount)}
             {mapping.amountMode === 'direction' && column('direction', '입출금 구분 열', true)}
           </div>
         )}
-        {mapping.amountMode === 'signed' && amountExample && (
+        {unused && (
+          <Choice
+            label={`지출과 수입이 섞인 것 같아요. ${columnLetter(unused.column)}열로 나눌까요?`}
+            example={unused.examples.map((row) => exampleLine(row, unused.column)).join('\n')}
+            ask={asksColumn}
+            value={asksColumn ? undefined : 'ignore'}
+            options={[
+              { value: 'use', label: `${columnLetter(unused.column)}열로 나누기` },
+              { value: 'ignore', label: '나누지 않기' },
+            ]}
+            onChange={(answer) =>
+              state.changeMapping(
+                answer === 'use'
+                  ? splitByColumn(mapping, unused.column)
+                  : { ignoredDirection: unused.column },
+              )
+            }
+          />
+        )}
+        {mapping.amountMode === 'signed' && amountExample && (mapping.expenseSign || !asksColumn) && (
           <Choice
             label="이 줄은 쓴 돈인가요, 받은 돈인가요?"
             example={amountExample.text}
+            hint="모든 줄에 적용돼요. 부호가 반대인 줄만 반대로 등록해요."
             ask={!mapping.expenseSign}
             value={
               mapping.expenseSign &&
@@ -416,10 +448,11 @@ function MappingStep({ state }: { state: ImportState }) {
             {directions.map((value) => (
               <SelectField
                 key={value}
-                label={`"${value}"의 뜻`}
+                label={value ? `"${value}"의 뜻` : '빈칸의 뜻'}
                 ask={unclear.includes(value)}
                 value={mapping.directionValues[value] ?? ''}
-                placeholder="거래 종류 선택"
+                placeholder="선택"
+                {...(knownWords[value] ? {} : { hint: '이렇게 적힌 모든 줄에 적용돼요.' })}
                 options={Object.entries(TYPE_LABEL).map(([type, label]) => ({ value: type, label }))}
                 onChange={(type) =>
                   state.changeMapping({
@@ -444,6 +477,7 @@ function MappingStep({ state }: { state: ImportState }) {
               label="등록할 계좌"
               value={mapping.accountId}
               options={ACCOUNT_OPTIONS}
+              hint="모든 줄을 이 계좌에 등록해요."
               onChange={(accountId) => state.changeMapping({ accountId })}
             />
           )}
@@ -469,6 +503,7 @@ function MappingStep({ state }: { state: ImportState }) {
         {hasTransfer(workbook.sheet, mapping) && (
           <SelectField
             label="이체한 돈을 받은 계좌"
+            hint="이체로 등록하는 모든 줄에 적용돼요."
             required
             ask={!mapping.toAccountId}
             value={mapping.toAccountId}
@@ -487,6 +522,9 @@ function MappingStep({ state }: { state: ImportState }) {
         >
           이전
         </button>
+        <p className="left" role="status">
+          {questions.length > 0 && `답할 물음 ${questions.length}개`}
+        </p>
         <button
           type="button"
           className="button primary"

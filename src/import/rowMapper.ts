@@ -1,3 +1,4 @@
+import { readAmount } from './columns.ts'
 import { parseImportDateCell, resolveRowAmount } from './dateAmount.ts'
 import {
   IMPORT_LIMITS,
@@ -5,6 +6,7 @@ import {
   type ImportField,
   type ImportMapping,
   type MappedRow,
+  type ParsedImportRow,
   type ParsedImportSheet,
   type TransactionInput,
 } from './types.ts'
@@ -32,6 +34,23 @@ const MAPPED_FIELDS: readonly ImportField[] = [
 ]
 
 /**
+ * 구분이 지출인데 다른 지출 줄과 부호가 반대인 줄을 찾는다. 환불일 수 있어 지출로 세지 않는다.
+ * 부호를 붙이지 않은 파일에는 해당하지 않는다.
+ */
+function oddExpenseSign(sheet: ParsedImportSheet, mapping: ImportMapping) {
+  const { headerRow, columns, amountMode, directionValues } = mapping
+  const signOf = (row: ParsedImportRow) => Math.sign(readAmount(row.cells[columns.amount ?? -1]))
+  const isExpense = (row: ParsedImportRow) =>
+    amountMode === 'direction' &&
+    row.rowNumber > headerRow &&
+    directionValues[row.cells[columns.direction ?? -1]?.text.trim() ?? ''] === 'expense'
+  const balance = sheet.rows.filter(isExpense).reduce((sum, row) => sum + signOf(row), 0)
+  const usual = balance > 0 ? 1 : -1
+  const hasUsual = sheet.rows.some((row) => isExpense(row) && signOf(row) === usual)
+  return (row: ParsedImportRow) => hasUsual && isExpense(row) && signOf(row) === -usual
+}
+
+/**
  * 파싱된 시트 행들을 사용자의 열 매핑(ImportMapping)에 따라 검증·변환해 MappedRow[]를 반환한다.
  * - 매핑 대상 열에 수식(`hasFormula`)이 있으면 캐시 값이 있어도 수식 오류(`invalid`)로 표시한다.
  * - 비매핑 열의 수식은 실행하지 않고 무시한다.
@@ -44,6 +63,7 @@ export function mapSheetRows(
 ): MappedRow[] {
   const results: MappedRow[] = []
   const headerRow = mapping.headerRow
+  const isOddSign = oddExpenseSign(sheet, mapping)
 
   for (const row of sheet.rows) {
     if (row.rowNumber <= headerRow) continue
@@ -100,6 +120,9 @@ export function mapSheetRows(
           fields[k] = v
         }
       }
+    } else if (isOddSign(row)) {
+      fields.amount =
+        '구분은 지출인데 다른 지출 줄과 부호가 반대예요. 취소나 환불이면 수입으로 고쳐 주세요.'
     }
 
     // 4. 내용(description) 필수 열 확인 및 100자 검증 (자동 잘라내기 금지)

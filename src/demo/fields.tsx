@@ -66,6 +66,7 @@ export function Choice<T extends string>({
   options,
   onChange,
   example,
+  hint,
   ask = false,
 }: {
   label: string
@@ -75,14 +76,24 @@ export function Choice<T extends string>({
   onChange: (value: T) => void
   /** 질문이 가리키는 파일 속 한 줄 */
   example?: string | undefined
+  hint?: string
   /** 답이 꼭 필요한 질문을 눈에 띄게 한다 */
   ask?: boolean
 }) {
   const name = useId()
   return (
-    <fieldset className="field choice" data-ask={ask || undefined}>
+    <fieldset
+      className="field choice"
+      data-ask={ask || undefined}
+      aria-describedby={hint ? `${name}-hint` : undefined}
+    >
       <legend>{label}</legend>
       {example && <p className="example">{example}</p>}
+      {hint && (
+        <p id={`${name}-hint`} className="hint">
+          {hint}
+        </p>
+      )}
       <div>
         {options.map((option) => (
           <label key={option.value}>

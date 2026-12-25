@@ -538,6 +538,12 @@ h1 {
   gap: 10px;
   padding: 12px 26px 22px;
 }
+.left {
+  align-self: center;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+}
 .button {
   min-height: 50px;
   border: 1px solid transparent;
@@ -817,6 +823,9 @@ h1 {
   font-variant-numeric: tabular-nums;
   white-space: pre-wrap;
 }
+.choice > .hint {
+  margin: 0 0 8px;
+}
 /* legend는 상자 테두리 위에 걸쳐 그려지므로 띄워서 상자 안에 둔다. */
 .choice > legend {
   float: left;
@@ -835,7 +844,7 @@ h1 {
   border-color: var(--accent);
   color: var(--text);
 }
-.field[data-ask] > div,
+.choice[data-ask] > div,
 .field[data-ask] > input,
 .field[data-ask] select {
   background: var(--surface);
