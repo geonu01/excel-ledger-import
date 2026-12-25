@@ -46,7 +46,7 @@ export function App() {
           <AppMark />
           가계부
         </span>
-        <a href="https://github.com/geonu01">작업 문의</a>
+        <a href="https://github.com/geonu01/excel-ledger-import">소스 코드</a>
       </header>
       <main>
         <div className="stage" ref={stage}>
