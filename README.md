@@ -2,12 +2,14 @@
 
 거래내역 엑셀을 넣으면 이미 적은 거래와 잘못 적힌 줄을 걸러 내고, 확인한 줄만 가계부에 등록합니다.
 
+<p>
 <a href="https://geonu01.github.io/excel-ledger-import/"><picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/demo-narrow-dark.webp">
   <source media="(max-width: 600px)" srcset="docs/images/demo-narrow-light.webp">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-wide-dark.webp">
   <img src="docs/images/demo-wide-light.webp" width="100%" alt="데모 화면. 엑셀 8줄 가운데 이미 등록된 점심 14,800원과 금액 칸에 글자가 적힌 프린터 용지 줄을 걸러 내고, 나머지 6건을 등록하면 12월 예산이 246,860원 남는다고 보여 준다.">
 </picture></a>
+</p>
 
 **[데모 열기](https://geonu01.github.io/excel-ledger-import/)** 설치나 가입 없이 '예시 파일로 해 보기'를 누르면 됩니다. 내 엑셀이나 CSV 파일도 넣어 볼 수 있고, 파일은 브라우저 안에서만 읽습니다.
 
