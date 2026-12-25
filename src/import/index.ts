@@ -9,6 +9,7 @@ export {
   guessColumns,
   guessDirectionValues,
   guessExpenseSign,
+  unclearDirections,
   yearlessDates,
 } from './columns.ts'
 export { mapSheetRows, type MapSheetRowsOptions } from './rowMapper.ts'

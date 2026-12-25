@@ -17,7 +17,7 @@ export function Remaining({ amount }: { amount: number }) {
 }
 
 export function BudgetCard({ state }: { state: ImportState }) {
-  const { budget, planned, month, ledger, rows, step, saved } = state
+  const { budget, planned, month, ledger, rows, step, saved, mapping } = state
   const width = (spent: number) => `${Math.min(100, Math.floor((spent * 100) / budget.amount))}%`
   const readyCount = rows.filter((row) => row.status === 'ready').length
   // 고른 지출이 다른 달에도 있으면 이 달 예산만으로는 덜 빠진 것처럼 보인다.
@@ -28,6 +28,16 @@ export function BudgetCard({ state }: { state: ImportState }) {
       row.transaction.type === 'expense' &&
       !row.transaction.occurredOn.startsWith(month),
   ).length
+  // 쓴 돈만 적는 명세에서 음수로 적힌 취소는 수입이 된다. 예산이 그대로인 이유를 알려 준다.
+  const refunds =
+    mapping?.amountMode === 'signed' && mapping.expenseSign === 'positive'
+      ? rows.filter(
+          (row) =>
+            row.status !== 'invalid' &&
+            (step === 'result' ? saved.has(row.rowNumber) : row.status === 'ready') &&
+            row.transaction.type === 'income',
+        ).length
+      : 0
   const changes = planned !== null && planned.spent !== budget.spent
   const recent = [...ledger].reverse().sort((a, b) => (a.occurredOn < b.occurredOn ? 1 : -1))
 
@@ -71,6 +81,11 @@ export function BudgetCard({ state }: { state: ImportState }) {
       {otherMonths > 0 && (
         <p className="budget-note">
           다른 달 지출 {otherMonths.toLocaleString('en-US')}건은 그 달 예산에서 빠져요.
+        </p>
+      )}
+      {refunds > 0 && (
+        <p className="budget-note">
+          취소·환불 {refunds.toLocaleString('en-US')}건은 수입으로 등록해요. 쓴 돈은 줄지 않아요.
         </p>
       )}
       {state.ledgerChanged && (

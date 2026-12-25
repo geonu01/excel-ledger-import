@@ -4,6 +4,7 @@ import {
   columnLetter,
   distinctValues,
   findFirstAmount,
+  unclearDirections,
   yearlessDates,
   type ImportField,
   type ImportMapping,
@@ -324,6 +325,7 @@ function MappingStep({ state }: { state: ImportState }) {
       .join('  '),
   }
   const directions = distinctValues(workbook.sheet, mapping.headerRow, mapping.columns.direction)
+  const unclear = unclearDirections(workbook.sheet, mapping)
   const accountNames = distinctValues(workbook.sheet, mapping.headerRow, mapping.columns.account)
 
   return (
@@ -332,7 +334,7 @@ function MappingStep({ state }: { state: ImportState }) {
         {mappingError && <Notice tone="error">{mappingError}</Notice>}
         <div className={yearless.found ? 'pair' : undefined}>
           {column('date', '날짜 열', true)}
-          {yearless.found && !yearless.crossesYear && (
+          {yearless.found && (!yearless.crossesYear || mapping.sameYear) && (
             <div className="field" data-ask={!isYear(mapping.baseYear) || undefined}>
               <label htmlFor="base-year">몇 년도 거래인가요?</label>
               <input
@@ -355,6 +357,19 @@ function MappingStep({ state }: { state: ImportState }) {
             </div>
           )}
         </div>
+        {yearless.crossesYear && (
+          <Choice
+            label="모두 같은 해의 거래인가요?"
+            example={yearless.example}
+            ask={!mapping.sameYear}
+            value={mapping.sameYear === undefined ? undefined : mapping.sameYear ? 'same' : 'crosses'}
+            options={[
+              { value: 'same', label: '모두 같은 해' },
+              { value: 'crosses', label: '해가 바뀌어요' },
+            ]}
+            onChange={(answer) => state.changeMapping({ sameYear: answer === 'same' })}
+          />
+        )}
         <Choice
           label="금액이 적힌 방식"
           value={mapping.amountMode}
@@ -402,6 +417,7 @@ function MappingStep({ state }: { state: ImportState }) {
               <SelectField
                 key={value}
                 label={`"${value}"의 뜻`}
+                ask={unclear.includes(value)}
                 value={mapping.directionValues[value] ?? ''}
                 placeholder="거래 종류 선택"
                 options={Object.entries(TYPE_LABEL).map(([type, label]) => ({ value: type, label }))}

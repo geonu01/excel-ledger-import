@@ -13,6 +13,7 @@ import {
   registerRows,
   reviewRows,
   runImportWorkerJob,
+  unclearDirections,
   yearlessDates,
   type ImportMapping,
   type ImportParseError,
@@ -32,7 +33,12 @@ import {
 
 export type Step = 'file' | 'mapping' | 'review' | 'result'
 /** 이체를 받는 계좌는 사용자가 고르기 전까지 빈 글자다. */
-export type Mapping = ImportMapping & { accountId: string; toAccountId: string }
+export type Mapping = ImportMapping & {
+  accountId: string
+  toAccountId: string
+  /** 해를 넘긴 것처럼 보이는 파일에서 모두 같은 해인지. 답하기 전에는 undefined. */
+  sameYear?: boolean | undefined
+}
 export type Encoding = 'utf-8' | 'euc-kr'
 
 interface OpenedFile {
@@ -57,7 +63,10 @@ function guessMapping({ sheet }: ParsedImportWorkbook, headerRow?: number): Mapp
 function applyChange(sheet: ParsedImportSheet, current: Mapping, change: Partial<Mapping>): Mapping {
   const next = { ...current, ...change }
   const { headerRow, columns } = next
-  if (columns.date !== current.columns.date) next.baseYear = undefined
+  if (columns.date !== current.columns.date) {
+    next.baseYear = undefined
+    next.sameYear = undefined
+  }
   if (columns.direction !== current.columns.direction)
     next.directionValues = guessDirectionValues(distinctValues(sheet, headerRow, columns.direction))
   if (columns.account !== current.columns.account)
@@ -88,14 +97,18 @@ function openQuestion(sheet: ParsedImportSheet, mapping: Mapping): string | null
   if (amountMode === 'direction' && columns.direction === undefined)
     return '입출금 구분 열을 선택해 주세요.'
   const yearless = yearlessDates(sheet, headerRow, columns.date)
-  if (yearless.crossesYear)
-    return '12월과 1월이 함께 있는데 연도가 없어요. 엑셀에서 날짜를 2026-12-05처럼 고쳐 주세요.'
+  if (yearless.crossesYear && mapping.sameYear === undefined)
+    return '날짜에 연도가 없는데 해를 넘긴 것 같아요. 모두 같은 해인지 골라 주세요.'
+  if (yearless.crossesYear && !mapping.sameYear)
+    return '해가 바뀌는 파일은 연도가 있어야 해요. 엑셀에서 날짜를 2026-12-05처럼 고쳐 주세요.'
   if (yearless.found && !isYear(baseYear))
     return '날짜에 연도가 없어요. 몇 년도 거래인지 적어 주세요.'
   if (amountMode === 'signed' && !mapping.expenseSign)
     return findFirstAmount(sheet, headerRow, columns.amount)
       ? '금액이 쓴 돈인지 받은 돈인지 골라 주세요.'
       : '금액 열에서 금액을 읽지 못했어요. 다른 열을 골라 주세요.'
+  const [unclear] = amountMode === 'direction' ? unclearDirections(sheet, mapping) : []
+  if (unclear) return `구분에 적힌 "${unclear}"의 뜻을 골라 주세요.`
   if (hasTransfer(sheet, mapping) && !mapping.toAccountId)
     return '이체한 돈을 받은 계좌를 골라 주세요.'
   return null

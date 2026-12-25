@@ -200,6 +200,10 @@ describe('parseSignedWonCell & resolveRowAmount (금액·부호·입출금 규�
 
   it.each([
     ['32000.50', 'decimal_not_allowed'],
+    // 점이 천 단위인지 소수점인지 알 수 없다.
+    ['32.000', 'invalid_amount_format'],
+    ['32.500', 'invalid_amount_format'],
+    ['1,234.000원', 'invalid_amount_format'],
     ['32000①', 'invalid_amount_format'],
     ['-₩-32,000', 'invalid_amount_format'],
     ['(32,000)', 'invalid_amount_format'],

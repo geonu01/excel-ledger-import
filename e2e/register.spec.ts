@@ -83,7 +83,7 @@ test('지출인지 수입인지 확실하지 않으면 고르기 전에는 넘�
   await expect(page.locator('[data-review-row="2"]')).toContainText('-32,000원')
 })
 
-test('연도가 없는 날짜는 연도를 묻고, 해를 넘기는 파일은 넘어가지 않는다', async ({ page }) => {
+test('연도가 없는 날짜는 몇 년도인지 묻는다', async ({ page }) => {
   await page.goto('./')
   await openCsv(page, '날짜,내용,출금', '11/5,동네 카페,32000')
   await preview(page)
@@ -91,11 +91,46 @@ test('연도가 없는 날짜는 연도를 묻고, 해를 넘기는 파일은 �
   await page.getByLabel('몇 년도 거래인가요?').fill('2026')
   await preview(page)
   await expect(page.locator('[data-review-row="2"]')).toContainText('2026-11-05')
+})
 
+test('해를 넘긴 것으로 보이는 파일은 모두 같은 해인지 먼저 묻는다', async ({ page }) => {
   await page.goto('./')
-  await openCsv(page, '날짜,내용,출금', '12/28,동네 카페,32000', '1/3,분식집,4500')
+  await openCsv(page, '날짜,내용,출금', '11/30,동네 카페,32000', '1/2,분식집,4500')
+  await expect(page.getByText('2행 11/30 다음에 3행 1/2')).toBeVisible()
   await preview(page)
-  await expect(page.getByRole('alert')).toContainText('12월과 1월이 함께 있는데 연도가 없어요')
+  await expect(page.getByRole('alert')).toContainText('모두 같은 해인지 골라 주세요')
+  await page.getByRole('radio', { name: '해가 바뀌어요' }).check()
+  await preview(page)
+  await expect(page.getByRole('alert')).toContainText('해가 바뀌는 파일은 연도가 있어야 해요')
+  await page.getByRole('radio', { name: '모두 같은 해' }).check()
+  await page.getByLabel('몇 년도 거래인가요?').fill('2026')
+  await preview(page)
+  await expect(page.locator('[data-review-row="3"]')).toContainText('2026-01-02')
+})
+
+test('뜻이 분명하지 않은 구분은 고르기 전에는 넘어가지 않는다', async ({ page }) => {
+  await page.goto('./')
+  await openCsv(page, '날짜,구분,금액,내용', '2026-12-05,대출금,100000,생활 자금')
+  await preview(page)
+  await expect(page.getByRole('alert')).toHaveText('구분에 적힌 "대출금"의 뜻을 골라 주세요.')
+  await page.getByLabel('"대출금"의 뜻').selectOption('수입')
+  await preview(page)
+  await expect(page.locator('[data-review-row="2"]')).toContainText('+100,000원')
+})
+
+test('카드 취소는 수입으로 등록되고 쓴 돈이 줄지 않는다고 알린다', async ({ page }) => {
+  await page.goto('./')
+  await openCsv(
+    page,
+    '이용일,가맹점,이용금액',
+    '2026-12-05,동네 카페,32000',
+    '2026-12-06,분식집,4500',
+    '2026-12-07,동네 카페,-32000',
+  )
+  await preview(page)
+  await expect(page.getByText('취소·환불 1건은 수입으로 등록해요. 쓴 돈은 줄지 않아요.')).toBeVisible()
+  await registerAll(page, 3)
+  await expect(budget(page)).toHaveText('285,060원 남음')
 })
 
 test('이체는 받은 계좌를 고르기 전에는 넘어가지 않는다', async ({ page }) => {

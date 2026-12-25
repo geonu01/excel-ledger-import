@@ -299,7 +299,16 @@ export function parseSignedWonCell(
       message: '금액으로 읽을 수 없어요.',
     }
   }
-  if (/[1-9]/.test(match[4] ?? '')) {
+  const decimals = (match[4] ?? '').slice(1)
+  if (decimals.length > 2) {
+    // 32.000은 32원일 수도, 천 단위를 점으로 적은 32,000원일 수도 있다.
+    return {
+      ok: false,
+      reason: 'invalid_amount_format',
+      message: '점이 천 단위인지 소수점인지 알 수 없어요. 32,000처럼 적어 주세요.',
+    }
+  }
+  if (/[1-9]/.test(decimals)) {
     return {
       ok: false,
       reason: 'decimal_not_allowed',
