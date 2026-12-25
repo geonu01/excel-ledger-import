@@ -6,6 +6,7 @@ import {
   guessColumns,
   guessDirectionValues,
   guessExpenseSign,
+  unclearAccounts,
   unclearDirections,
   yearlessDates,
   type ImportMapping,
@@ -37,13 +38,34 @@ export function guessMapping({ sheet }: ParsedImportWorkbook, headerRow?: number
   }
 }
 
+/**
+ * 금액을 한 열에서만 읽고 있었으면 방식이 바뀌어도 그 열을 계속 읽는다.
+ * 제목으로 따로 잡아 둔 다른 금액 열로 넘어가면, 묻지도 않은 금액이 말없이 바뀐다.
+ */
+function keepAmountColumn(current: Mapping, amountMode: Mapping['amountMode']): Mapping['columns'] {
+  const { columns } = current
+  const sides = (['expense', 'income'] as const).filter((side) => columns[side] !== undefined)
+  const [side] = sides
+  if (!side || sides.length === 2) return columns
+  const wasSeparate = current.amountMode === 'separate_columns'
+  if (wasSeparate === (amountMode === 'separate_columns')) return columns
+  const next = { ...columns }
+  if (wasSeparate) next.amount = columns[side]!
+  else if (columns.amount !== undefined) next[side] = columns.amount
+  return next
+}
+
 /** 사용자가 고친 값에 맞춰, 그 값에 기대던 추측을 다시 한다. */
 export function applyChange(
   sheet: ParsedImportSheet,
   current: Mapping,
   change: Partial<Mapping>,
 ): Mapping {
-  const next = { ...current, ...change }
+  const next = {
+    ...current,
+    columns: keepAmountColumn(current, change.amountMode ?? current.amountMode),
+    ...change,
+  }
   const { headerRow, columns } = next
   if (columns.date !== current.columns.date) {
     next.baseYear = undefined
@@ -68,10 +90,10 @@ export const isYear = (year: number | undefined) =>
   year !== undefined && Number.isInteger(year) && year >= 2000 && year <= 2100
 
 /** 구분으로 보이는 열을 쓰겠다고 답했을 때 바꿀 값. 그 열이 내용이나 메모로 잡혀 있었으면 비워 다시 고르게 한다. */
-export function splitByColumn({ columns }: Mapping, column: number): Partial<Mapping> {
-  const { income, expense, amount = expense ?? income, ...rest } = columns
-  const next: Mapping['columns'] = { ...rest, direction: column }
-  if (amount !== undefined) next.amount = amount
+export function splitByColumn(current: Mapping, column: number): Partial<Mapping> {
+  const next = { ...keepAmountColumn(current, 'direction'), direction: column }
+  delete next.income
+  delete next.expense
   if (next.description === column) delete next.description
   if (next.memo === column) delete next.memo
   return { amountMode: 'direction', columns: next }
@@ -120,6 +142,10 @@ export function openQuestions(
       )
 
   if (columns.description === undefined) questions.push('내용 열을 선택해 주세요.')
+  for (const name of unclearAccounts(sheet, mapping))
+    questions.push(
+      `${name ? `"${name}"` : '계좌가 빈칸인'} 거래를 넣을 계좌를 골라 주세요. 나눌 필요가 없으면 계좌 열을 '선택 안 함'으로 바꾸세요.`,
+    )
   if (hasTransfer(sheet, mapping) && !mapping.toAccountId)
     questions.push('이체한 돈을 받은 계좌를 골라 주세요.')
   return questions

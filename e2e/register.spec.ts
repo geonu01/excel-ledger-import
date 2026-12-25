@@ -229,3 +229,45 @@ test('중복 안내는 지금 체크 상태와 맞는 말을 한다', async ({ p
   await expect(page.getByRole('checkbox', { name: /^2행 점심/ })).toBeChecked()
   await expect(lunch).toContainText('같은 거래라면 체크를 풀어 주세요')
 })
+
+test('열로 나누겠다고 답해도 읽고 있던 결제금액이 이용금액으로 바뀌지 않는다', async ({ page }) => {
+  await page.goto('./')
+  await openCsv(
+    page,
+    '결제일시,가맹점,이용금액,할인금액,결제금액,상태',
+    '2026-12-01 10:00,마트,30000,1000,29000,결제완료',
+    '2026-12-02 10:00,옷가게,20000,2000,18000,결제취소',
+  )
+  await page.getByRole('radio', { name: 'F열로 나누기' }).click()
+  await expect(page.getByLabel('금액 열', { exact: true })).toHaveValue('4')
+  await page.getByLabel('"결제완료"의 뜻').selectOption('지출')
+  await page.getByLabel('"결제취소"의 뜻').selectOption('수입')
+  await preview(page)
+  await expect(page.locator('[data-review-row="2"]')).toContainText('-29,000원')
+  await expect(page.locator('[data-review-row="3"]')).toContainText('+18,000원')
+  await registerAll(page, 2)
+})
+
+test('직접 뺀 줄과 일부러 체크한 중복 줄은 열을 다시 맞추고 와도 그대로다', async ({ page }) => {
+  await page.goto('./')
+  await openCsv(
+    page,
+    '날짜,내용,금액,비고',
+    '2026-12-25,점심,-14800,따로 결제',
+    '2026-12-26,커피,-3000,',
+    '2026-12-27,빵,-2000,',
+  )
+  await preview(page)
+  const lunch = page.getByRole('checkbox', { name: /^2행 점심/ })
+  const coffee = page.getByRole('checkbox', { name: /^3행 커피/ })
+  await lunch.check()
+  await coffee.uncheck()
+  await page.getByRole('button', { name: '열 다시 맞추기' }).click()
+  await page.getByLabel('메모 열').selectOption('')
+  await preview(page)
+  await expect(page.locator('[data-review-row="2"]')).not.toContainText('메모')
+  await expect(lunch).toBeChecked()
+  await expect(coffee).not.toBeChecked()
+  await registerAll(page, 2)
+  await expect(page.locator('.saved-list')).not.toContainText('커피')
+})

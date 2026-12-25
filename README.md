@@ -22,7 +22,21 @@
 | 어디까지 옮겼는지 잊으면 처음부터 다시 봅니다. | 파일을 통째로 다시 넣으면 이미 등록한 줄은 빠져 있습니다. |
 | 합계를 다시 더해 남은 예산을 계산합니다. | 등록하면 남은 예산이 바로 바뀝니다. |
 
-같은 날 같은 가게에서 두 번 결제하는 일도 있습니다. 그래서 중복으로 보이는 줄을 지우지 않고, 이유를 보여 준 뒤 사람이 고르게 했습니다. 직접 체크한 줄은 빠짐없이 등록됩니다. 금액이 쓴 돈인지 받은 돈인지 알 수 없는 파일은 짐작하지 않고 먼저 묻습니다. 지출과 수입이 섞인 것으로 보이는 열이 따로 있으면 그 열로 나눌지도 묻습니다.
+같은 날 같은 가게에서 두 번 결제하는 일도 있습니다. 그래서 중복으로 보이는 줄을 지우지 않고, 이유를 보여 준 뒤 사람이 고르게 했습니다. 직접 체크한 줄은 빠짐없이 등록됩니다.
+
+## 읽는 방식과 한계
+
+금액이 쓴 돈인지 받은 돈인지 알 수 없으면 짐작하지 않고 먼저 묻습니다. 지출과 수입이 섞인 것으로 보이는 열이 있으면 그 열로 나눌지도 묻습니다. 미리보기에서 바꾼 체크는 열을 다시 맞추고 와도 그대로입니다.
+
+아래는 묻지 않고 지나치니 미리보기에서 확인해 주세요.
+
+- **외화**: 금액은 원화로만 읽습니다. 제목에 US$나 외화라고 적힌 열은 스스로 고르지 않습니다. 통화를 '화폐'나 '통화' 열에 따로 적었거나 엑셀 서식으로만 $를 붙인 줄은 숫자를 그대로 원으로 읽으니 체크를 풀어 주세요.
+- **천원 단위**: '금액(천원)'도 적힌 숫자를 그대로 원으로 읽습니다. 원 단위로 고쳐서 넣어 주세요.
+- **취소**: '취소여부', '취소일자', '취소금액'처럼 따로 둔 열이나 '환불받음'처럼 메모에 풀어 쓴 말로만 표시한 취소는 지출로 들어갑니다. 체크를 풀어 주세요.
+- **구분**: 1과 2, 보냄과 받음, +와 -로 적은 열은 구분으로 알아보지 못합니다. '구분 + 금액'을 고르고 그 열을 선택하면 뜻을 정할 수 있습니다.
+- **이체**: 모두 보낸 것으로 등록합니다. 받은 이체는 체크를 풀어 주세요.
+- **결제금액**: 이용금액과 함께 있으면 결제금액을 읽습니다. 할부는 이번에 낼 돈만 들어가니, 전체 금액을 적으려면 출금 열을 이용금액으로 바꿔 주세요.
+- **소계와 나란한 표**: 날짜가 적힌 소계 줄은 거래로 읽으니 체크를 풀어 주세요. 표 두 개를 옆으로 붙인 파일은 나눠서 넣어 주세요.
 
 잘못 읽는 파일이 있으면 [이슈](https://github.com/geonu01/excel-ledger-import/issues)로 알려 주세요. 이슈는 누구나 볼 수 있으니, 실제 거래내역 대신 같은 모양으로 지어낸 파일을 올려 주세요.
 
@@ -69,11 +83,15 @@ const parsed = await runImportWorkerJob(bytes, { fileName: '내역.xlsx' })
 if (!parsed.ok) throw new Error(parsed.error.message)
 
 const { sheet } = parsed.data
-const mapping = { headerRow: 1, ...guessColumns(sheet, 1), directionValues: {}, accountNames: {} }
+const guessed = guessColumns(sheet, 1)
+const words = distinctValues(sheet, 1, guessed.columns.direction) // 구분 열에 적힌 말
+const mapping = { headerRow: 1, ...guessed, directionValues: guessDirectionValues(words), accountNames: {} }
 const rows = mapSheetRows(sheet, mapping, { defaultAccountId: 'cash' })
 const reviewed = await reviewRows(rows, ledger) // ready | excluded | invalid
 const { ledger: next, saved } = registerRows(ledger, reviewed)
 ```
+
+데모는 `mapping`을 만든 뒤 `src/demo/mapping.ts`의 `openQuestions`로 사람에게 물을 것을 찾고, 답을 모두 받은 다음 줄을 읽습니다.
 
 ### 핵심 결정과 고르지 않은 대안
 
@@ -98,7 +116,7 @@ const { ledger: next, saved } = registerRows(ledger, reviewed)
 
 | 명령 | 확인하는 것 |
 |---|---|
-| `npm test` | 날짜와 금액 규칙, 제목과 구분 값을 섞은 파일에서 수입과 지출이 바뀌지 않는지, 위장·암호·압축 폭탄 파일 거절, 중복 판단, 등록 건수, 예산 |
+| `npm test` | 날짜와 금액 규칙, 제목과 구분 값을 섞은 파일에서 수입과 지출이 바뀌지 않는지, 어떤 순서로 답하고 미리보기를 오가도 묻지 않은 것과 직접 바꾼 체크가 그대로인지, 위장·암호·압축 폭탄 파일 거절, 중복 판단, 등록 건수, 예산 |
 | `npm run test:e2e` | PC와 휴대폰 크기에서 데모 전체 흐름, 키보드 조작, 접근성(axe), 외부 전송 차단 |
 
 `src/import/server-parity.json`은 앱의 서버에 가짜 거래를 넣고 받은 실제 응답입니다. 어떤 줄을 중복으로 보고 빼 두는지, 체크를 바꾸지 않았을 때 어떤 줄이 등록되는지가 이 응답과 같은지 `npm test`가 확인합니다. 사람이 직접 체크한 중복 줄을 모두 등록하는 규칙은 비교 대상이 아니며 `register.test.ts`가 따로 확인합니다.

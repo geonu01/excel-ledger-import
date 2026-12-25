@@ -12,6 +12,7 @@ import {
   yearlessDates,
 } from './columns.ts'
 import { parseImportFile } from './fileParser.ts'
+import { mapSheetRows } from './rowMapper.ts'
 import type { ParsedImportSheet } from './types.ts'
 
 function sheet(csv: string): ParsedImportSheet {
@@ -220,4 +221,49 @@ it('구분 값과 계좌 이름은 뜻이 분명한 것만 잇는다', () => {
   })
   expect(unclear.filter((value) => guessed[value])).toEqual([])
   expect(guessAccountNames(['현금', '모름'], [{ id: 'cash', name: '현금' }])).toEqual({ 현금: 'cash' })
+})
+
+it.each([
+  ['이용일,가맹점,이용금액(US$),이용금액(원)', 'signed', { date: 0, description: 1, amount: 3 }],
+  ['이용일,가맹점,이용금액(원),이용금액(US$)', 'signed', { date: 0, description: 1, amount: 2 }],
+  ['이용일,가맹점,이용금액(USD),원화금액', 'signed', { date: 0, description: 1, amount: 3 }],
+  ['이용일,가맹점,이용금액＄,원화 환산금액(원)', 'signed', { date: 0, description: 1, amount: 3 }],
+  ['날짜,내용,금액(외화),KRW', 'signed', { date: 0, description: 1, amount: 3 }],
+  ['날짜,내용,출금(달러),입금(달러),출금(원),입금(원)', 'separate_columns', { date: 0, description: 1, expense: 4, income: 5 }],
+  // 원화 열이 없으면 고르지 않고 묻는다.
+  ['이용일,가맹점,이용금액(USD)', 'signed', { date: 0, description: 1 }],
+  ['날짜,내용,출금액(US$),입금액(US$)', 'signed', { date: 0, description: 1 }],
+  ['날짜,내용,Amount (EUR)', 'signed', { date: 0, description: 1 }],
+  ['이용일,가맹점,결제금액(엔화),원화 수수료', 'signed', { date: 0, description: 1 }],
+])('외화라고 적힌 열은 금액 열로 고르지 않는다: %s', (header, amountMode, columns) => {
+  expect(guessColumns(sheet(header), 1)).toMatchObject({ amountMode })
+  expect(guessColumns(sheet(header), 1).columns).toEqual(columns)
+})
+
+it('같은 말을 되풀이한 아주 긴 제목과 구분도 바로 읽는다', () => {
+  const long = (word: string) => `${word.repeat(Math.floor(1_900 / word.length))}확인`
+  const words = ['입출금액', '금액', '(', '입금', '수입지출', 'income', '체크카드', '신용카드', '급여']
+  const titles = words.map((word) => `입출금${long(word)}`)
+  const table = sheet(
+    [
+      ['날짜', '금액', '구분', ...titles].join(','),
+      ...words.map((word) => ['2026-12-01', '1000', `결제${long(word)}`, ...titles].join(',')),
+    ].join('\n'),
+  )
+  const began = performance.now()
+  const mapping = { headerRow: 1, ...guessColumns(table, 1), accountNames: {} }
+  const directionValues = guessDirectionValues(distinctValues(table, 1, 2))
+  findUnusedDirection(table, { ...mapping, directionValues })
+  expect(performance.now() - began).toBeLessThan(500)
+})
+
+it('README의 예처럼 부르면 구분 열이 있는 파일도 수입과 지출로 나뉜다', () => {
+  const table = sheet(
+    '날짜,구분,내용,금액\n2026-12-01,카드 결제,마트,30000\n2026-12-02,급여 입금,회사,3000000\n',
+  )
+  const guessed = guessColumns(table, 1)
+  const words = distinctValues(table, 1, guessed.columns.direction)
+  const mapping = { headerRow: 1, ...guessed, directionValues: guessDirectionValues(words), accountNames: {} }
+  const mapped = mapSheetRows(table, mapping, { defaultAccountId: 'cash' })
+  expect(mapped.map((row) => row.status === 'ready' && row.transaction.type)).toEqual(['expense', 'income'])
 })

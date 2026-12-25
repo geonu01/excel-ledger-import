@@ -43,13 +43,28 @@ function budgetMonth(rows: readonly ReviewRow[]): string {
   return months('ready').at(-1) ?? months('excluded').at(-1) ?? SAMPLE_MONTH
 }
 
+/** 사용자가 직접 바꾼 체크. 행 번호마다 등록에 넣을지 적는다. */
+type Picks = ReadonlyMap<number, boolean>
+const NO_PICKS: Picks = new Map()
+
+/** 오류가 난 줄은 고를 수 없으므로 그대로 둔다. */
+const applyPicks = (rows: readonly ReviewRow[], picks: Picks): ReviewRow[] =>
+  rows.map((row) => {
+    const include = picks.get(row.rowNumber)
+    if (row.status === 'invalid' || include === undefined) return row
+    return { ...row, status: include ? 'ready' : 'excluded' }
+  })
+
 export function useImport() {
   const [ledger, setLedger] = useState<LedgerTransaction[]>(SAMPLE_LEDGER)
   const [step, setStep] = useState<Step>('file')
   const [file, setFile] = useState<OpenedFile | null>(null)
   const [workbook, setWorkbook] = useState<ParsedImportWorkbook | null>(null)
   const [mapping, setMapping] = useState<Mapping | null>(null)
-  const [rows, setRows] = useState<ReviewRow[]>([])
+  /** 직접 바꾼 체크를 넣기 전의 확인 결과 */
+  const [reviewed, setReviewed] = useState<ReviewRow[]>([])
+  const [picks, setPicks] = useState<Picks>(NO_PICKS)
+  const rows = useMemo(() => applyPicks(reviewed, picks), [reviewed, picks])
   const [saved, setSaved] = useState<ReadonlySet<number>>(new Set())
   const [month, setMonth] = useState(SAMPLE_MONTH)
   const [busy, setBusy] = useState(false)
@@ -69,6 +84,8 @@ export function useImport() {
     parsing.current = controller
     setBusy(true)
     setError(null)
+    // 파일, 시트, 글자 형식이 바뀌면 같은 행 번호가 다른 거래일 수 있다.
+    setPicks(NO_PICKS)
     const result = await runImportWorkerJob(opened.bytes, {
       fileName: opened.name,
       signal: controller.signal,
@@ -86,7 +103,7 @@ export function useImport() {
     return result.data
   }
 
-  async function review(book: ParsedImportWorkbook, chosen: Mapping) {
+  async function review(book: ParsedImportWorkbook, chosen: Mapping, kept: Picks) {
     const mapped = mapSheetRows(book.sheet, chosen, {
       defaultAccountId: chosen.columns.account === undefined ? chosen.accountId : undefined,
       defaultToAccountId: chosen.toAccountId || undefined,
@@ -98,13 +115,14 @@ export function useImport() {
       return
     }
     setBusy(true)
-    const reviewed = await reviewRows(mapped, ledger)
+    const result = await reviewRows(mapped, ledger)
     setBusy(false)
     setMappingError('')
-    setRows(reviewed)
+    setReviewed(result)
+    setPicks(kept)
     setSaved(new Set())
     setPreviousRemaining(null)
-    setMonth(budgetMonth(reviewed))
+    setMonth(budgetMonth(applyPicks(result, kept)))
     setStep('review')
   }
 
@@ -115,7 +133,8 @@ export function useImport() {
     setFile(null)
     setWorkbook(null)
     setMapping(null)
-    setRows([])
+    setReviewed([])
+    setPicks(NO_PICKS)
     setSaved(new Set())
     setPreviousRemaining(null)
     setError(null)
@@ -132,7 +151,7 @@ export function useImport() {
     if (!book) return
     const guessed = guessMapping(book)
     setMapping(guessed)
-    await review(book, guessed)
+    await review(book, guessed, NO_PICKS)
   }
 
   async function openFile(selected: File) {
@@ -174,17 +193,19 @@ export function useImport() {
   async function checkRows() {
     if (!workbook || !mapping) return
     if (questions[0]) setMappingError(questions[0])
-    else await review(workbook, mapping)
+    else await review(workbook, mapping, picks)
   }
 
   function toggleRow(rowNumber: number, include: boolean) {
-    setRows((current) =>
-      current.map((row) =>
-        row.rowNumber === rowNumber && row.status !== 'invalid'
-          ? { ...row, status: include ? 'ready' : 'excluded' }
-          : row,
-      ),
-    )
+    const row = reviewed.find((item) => item.rowNumber === rowNumber)
+    if (!row || row.status === 'invalid') return
+    setPicks((current) => {
+      const next = new Map(current)
+      // 처음 상태로 되돌린 줄은 바꾸지 않은 것과 같다. 열을 고쳐 중복이 되면 다시 빠져야 한다.
+      if (include === (row.status === 'ready')) next.delete(rowNumber)
+      else next.set(rowNumber, include)
+      return next
+    })
   }
 
   function register() {
@@ -196,7 +217,7 @@ export function useImport() {
   }
 
   async function checkSameFileAgain() {
-    if (workbook && mapping) await review(workbook, mapping)
+    if (workbook && mapping) await review(workbook, mapping, NO_PICKS)
   }
 
   function startOver() {

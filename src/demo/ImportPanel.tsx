@@ -5,6 +5,7 @@ import {
   distinctValues,
   findFirstAmount,
   guessDirectionValues,
+  unclearAccounts,
   unclearDirections,
   yearlessDates,
   type ImportField,
@@ -339,6 +340,8 @@ function MappingStep({ state }: { state: ImportState }) {
   const noAmount = mapping.amountMode === 'signed' && !firstAmount
   const noSide = mapping.columns.income === undefined && mapping.columns.expense === undefined
   const accountNames = distinctValues(workbook.sheet, mapping.headerRow, mapping.columns.account)
+  const unclearNames = unclearAccounts(workbook.sheet, mapping)
+  if (unclearNames.includes('') || mapping.accountNames['']) accountNames.push('')
 
   return (
     <>
@@ -371,7 +374,7 @@ function MappingStep({ state }: { state: ImportState }) {
         </div>
         {yearless.crossesYear && (
           <Choice
-            label="모두 같은 해의 거래인가요?"
+            label="날짜에 연도가 없어요. 모두 같은 해의 거래인가요?"
             example={yearless.example}
             ask={!mapping.sameYear}
             value={mapping.sameYear === undefined ? undefined : mapping.sameYear ? 'same' : 'crosses'}
@@ -487,7 +490,8 @@ function MappingStep({ state }: { state: ImportState }) {
             {accountNames.map((name) => (
               <SelectField
                 key={name}
-                label={`"${name}" 거래를 넣을 계좌`}
+                label={name ? `"${name}" 거래를 넣을 계좌` : '계좌가 빈칸인 거래를 넣을 계좌'}
+                ask={unclearNames.includes(name)}
                 value={mapping.accountNames[name] ?? ''}
                 placeholder="계좌 선택"
                 options={ACCOUNT_OPTIONS}

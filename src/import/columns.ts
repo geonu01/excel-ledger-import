@@ -24,12 +24,19 @@ const HEADER_WORDS: ReadonlyArray<readonly [ImportField, RegExp]> = [
   ['account', /^(계좌|결제수단|카드|은행|자산|account|card)/],
 ]
 
+/** 원화가 아닌 돈이 적힌 제목. 그대로 읽으면 30달러가 30원이 되므로 금액 열로 짐작하지 않는다. */
+const FOREIGN_TITLE =
+  /[$€¥£]|외화|현지|달러|엔화|유로|위안|파운드|(?<![a-z])(?:usd|jpy|eur|cny|gbp)(?![a-z])/i
+/** 외화 열과 나란히 원화를 적은 제목. '원화 수수료'나 '원화 잔액'은 아니다. */
+const WON_TITLE = /^(원화|krw)(환산)?(거래|결제|이용|승인|사용)?(금액|액)?(\(.*\))?$/
+
 /** 제목 하나에 나가는 돈과 들어오는 돈이 함께 적힌 것. 금액 한쪽만 적은 열이 아니다. */
 const BOTH_SIDES =
   /입출|출입|(입금|수입).*(출금|지출)|(출금|지출).*(입금|수입)|income.*expense|expense.*income|deposit.*withdraw|withdraw.*deposit/
 /** '수입/지출 구분'처럼 돈의 방향을 적는다는 뜻만 있는 제목 */
+// 같은 글자를 두 가지로 나눠 읽을 수 있으면('금액'과 '금'+'액') 긴 제목에서 멈추므로 겹치는 말은 넣지 않는다.
 const DIRECTION_TITLE =
-  /^(거래|입출|출입|입금|출금|수입|지출|금액|금|액|및|또는|구분|유형|종류|타입|여부|income|expense|deposit|withdrawal|type|[()])+$/
+  /^(거래|입출|출입|입금|출금|수입|지출|금|액|및|또는|구분|유형|종류|타입|여부|income|expense|deposit|withdrawal|type|[()])+$/
 const isDirectionTitle = (title: string) => BOTH_SIDES.test(title) && DIRECTION_TITLE.test(title)
 const KIND_TITLE = /^(구분|종류|타입|유형|type|direction)/
 /** 거래를 나누어 적는 열로 보이는 제목. 값까지 맞을 때만 그 열을 쓸지 묻는다. */
@@ -56,7 +63,7 @@ const DEFAULT_DIRECTION_VALUES: Readonly<Record<string, TransactionType>> = {
 
 /** 뜻을 바꾸지 않는 말이 앞뒤에 붙은 것까지만 안다. '대출금'이나 '결제대금입금'은 짐작하지 않는다. */
 const KNOWN_DIRECTION =
-  /^(?:자동|타행|당행|현금|신용카드|체크카드|카드|체크|가상|계좌|인터넷|모바일|온라인|오픈|스마트|펌|폰|텔레|뱅킹|지로|창구|무통장|공과금|간편|일반|기타|정기|해외|급여|이자|연금|배당금?|atm|cd|cms)*(출금|지출|결제|입금|수입|income|expense|deposit|withdrawal)(?:금액|액|거래|건)?$/
+  /^(?:자동|타행|당행|현금|신용카드|카드|체크|가상|계좌|인터넷|모바일|온라인|오픈|스마트|펌|폰|텔레|뱅킹|지로|창구|무통장|공과금|간편|일반|기타|정기|해외|급여|이자|연금|배당금?|atm|cd|cms)*(출금|지출|결제|입금|수입|income|expense|deposit|withdrawal)(?:금액|액|거래|건)?$/
 /** 돈의 방향과 관련 있는 말. 뜻이 분명하지 않으면 사용자에게 묻는다. */
 const DIRECTION_HINT =
   /입금|출금|수입|지출|이체|결제|송금|인출|지급|환급|급여|월급|^\s*[입출]\s*$|income|expense|deposit|withdraw|credit|debit/i
@@ -123,6 +130,7 @@ export function guessColumns(
   const header = sheet.rows.find((row) => row.rowNumber === headerRow)
   const columns: ImportMapping['columns'] = {}
   const directions: number[] = []
+  let hasForeign = false
   header?.cells.forEach((cell, index) => {
     const text = headerText(cell)
     const bothSides = BOTH_SIDES.test(text)
@@ -136,8 +144,16 @@ export function guessColumns(
         words.test(text) &&
         !(bothSides && (field === 'income' || field === 'expense')),
     )
-    if (match) columns[match[0]] = index
+    if (!match) return
+    const isMoney = match[0] === 'amount' || match[0] === 'income' || match[0] === 'expense'
+    // 기호가 빠진 text가 아니라 적힌 그대로 본다. 전각 ＄도 같은 글자로 본다.
+    if (isMoney && FOREIGN_TITLE.test(cell.text.normalize('NFKC'))) hasForeign = true
+    else columns[match[0]] = index
   })
+  if (hasForeign && columns.amount === undefined) {
+    const won = header?.cells.findIndex((cell) => WON_TITLE.test(headerText(cell))) ?? -1
+    if (won >= 0) columns.amount = won
+  }
 
   if (columns.date !== undefined && BILLING_DATE.test(headerText(header?.cells[columns.date]))) {
     const isUsedDate = (text: string) => HEADER_WORDS[0]![1].test(text) && !BILLING_DATE.test(text)
@@ -326,15 +342,42 @@ export function unclearDirections(
 ): string[] {
   const { date, amount, direction } = columns
   if (date === undefined || amount === undefined || direction === undefined) return []
-  const used = new Set(
-    sheet.rows.flatMap((row) =>
-      row.rowNumber > headerRow && row.cells[date]?.text.trim() && readAmount(row.cells[amount]) !== 0
-        ? [row.cells[direction]?.text.trim() ?? '']
-        : [],
-    ),
-  )
+  const used = wordsOnTradeRows(sheet, headerRow, date, [amount], direction)
   return [...distinctValues(sheet, headerRow, direction), ''].filter(
     (value) => used.has(value) && !directionValues[value],
+  )
+}
+
+/** 어느 계좌에 넣을지 아직 정하지 않은 이름. 빈칸은 빈 글자로 돌려준다. */
+export function unclearAccounts(
+  sheet: ParsedImportSheet,
+  { headerRow, columns, amountMode, accountNames }: ImportMapping,
+): string[] {
+  const { date, amount, income, expense, account } = columns
+  if (account === undefined) return []
+  const amounts = amountMode === 'separate_columns' ? [income, expense] : [amount]
+  const used = wordsOnTradeRows(sheet, headerRow, date, amounts, account)
+  return [...distinctValues(sheet, headerRow, account), ''].filter(
+    (name) => used.has(name) && !accountNames[name],
+  )
+}
+
+/** 날짜와 금액이 있어 거래로 읽을 줄에서, 한 열에 적힌 말을 모은다. */
+function wordsOnTradeRows(
+  sheet: ParsedImportSheet,
+  headerRow: number,
+  date: number | undefined,
+  amounts: ReadonlyArray<number | undefined>,
+  column: number,
+): Set<string> {
+  return new Set(
+    sheet.rows.flatMap((row) =>
+      row.rowNumber > headerRow &&
+      (date === undefined || row.cells[date]?.text.trim()) &&
+      amounts.some((index) => index !== undefined && readAmount(row.cells[index]) !== 0)
+        ? [row.cells[column]?.text.trim() ?? '']
+        : [],
+    ),
   )
 }
 
